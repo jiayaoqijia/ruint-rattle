@@ -1,0 +1,376 @@
+// Copyright 2026 The ruint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The names of the Rust crate `ruint`, for its `U256`. Each function is a few lines over the ones in the other
+//! files, and its contract says what number comes out.
+
+use crate::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from std.List use reverse };
+
+impl U256 {
+    pub const ZERO: U256 = U256::from_u64(0);
+    pub const ONE: U256 = U256::from_u64(1);
+    pub const MIN: U256 = U256::from_u64(0);
+    pub const MAX: U256 = U256::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+    pub const BITS: usize = 256;
+    pub const BYTES: usize = 32;
+    pub const LIMBS: usize = 4;
+
+    // ---- Digits of 64 bits, the lowest first
+
+    #[inline]
+    pub fn from_limbs(limbs: [u64; 4]) -> U256
+        ensures { result ≡ specs.of_limbs limbs }
+    {
+        U256::new(limbs[0], limbs[1], limbs[2], limbs[3])
+    }
+
+    #[inline]
+    pub fn into_limbs(self) -> [u64; 4]
+        ensures { result ≡ specs.limbs self }
+    {
+        [self.w0, self.w1, self.w2, self.w3]
+    }
+
+    /// The lowest 64 bits. The Rust crate writes `wrapping_to::<u64>()`.
+    #[inline]
+    pub fn wrapping_to_u64(&self) -> u64
+        ensures { result ≡ self.now % 2 ^ 64 }
+    {
+        self.w0
+    }
+
+    // ---- Addition and subtraction
+
+    #[inline]
+    pub fn wrapping_add(self, rhs: U256) -> U256
+        ensures { result ≡ specs.add self rhs }
+    {
+        self.add(rhs)
+    }
+
+    #[inline]
+    pub fn checked_add(self, rhs: U256) -> Option<U256>
+        ensures { result ≡ cond (ltb (self + rhs) (2 ^ 256)) (Some (self + rhs)) None }
+    {
+        let (sum, over) = self.overflowing_add(rhs);
+        if over { None } else { Some(sum) }
+    }
+
+    #[inline]
+    pub fn saturating_add(self, rhs: U256) -> U256
+        ensures { result ≡ min (self + rhs) (2 ^ 256 - 1) }
+    {
+        let (sum, over) = self.overflowing_add(rhs);
+        if over { U256::MAX } else { sum }
+    }
+
+    #[inline]
+    pub fn wrapping_sub(self, rhs: U256) -> U256
+        ensures { result ≡ specs.sub self rhs }
+    {
+        self.sub(rhs)
+    }
+
+    #[inline]
+    pub fn checked_sub(self, rhs: U256) -> Option<U256>
+        ensures { result ≡ cond (leb rhs self) (Some (self - rhs)) None }
+    {
+        let (difference, under) = self.overflowing_sub(rhs);
+        if under { None } else { Some(difference) }
+    }
+
+    /// In a clause, `-` stops at 0, which is what this does.
+    #[inline]
+    pub fn saturating_sub(self, rhs: U256) -> U256
+        ensures { result ≡ self - rhs }
+    {
+        let (difference, under) = self.overflowing_sub(rhs);
+        if under { U256::ZERO } else { difference }
+    }
+
+    /// The distance between the two
+    #[inline]
+    pub fn abs_diff(self, other: U256) -> U256
+        ensures { result ≡ (self - other) + (other - self) }
+    {
+        let (difference, under) = self.overflowing_sub(other);
+        if under { other.overflowing_sub(self).0 } else { difference }
+    }
+
+    #[inline]
+    pub fn wrapping_neg(self) -> U256
+        ensures { result ≡ specs.negate self }
+    {
+        self.negate()
+    }
+
+    /// -self modulo 2^256, and whether `self` isn't 0
+    #[inline]
+    pub fn overflowing_neg(self) -> (U256, bool)
+        ensures { result.0 ≡ specs.negate self }
+        ensures over { result.1 ≡ not (eqb self 0) }
+    {
+        (self.negate(), !self.is_zero())
+    }
+
+    #[inline]
+    pub fn checked_neg(self) -> Option<U256>
+        ensures { result ≡ cond (eqb self 0) (Some 0) None }
+    {
+        if self.is_zero() { Some(self) } else { None }
+    }
+
+    // ---- Multiplication
+
+    /// The product modulo 2^256, and whether the whole product is 2^256 or more
+    pub fn overflowing_mul(self, rhs: U256) -> (U256, bool)
+        ensures { result.0 ≡ specs.mul self rhs }
+        ensures over { result.1 ≡ leb (2 ^ 256) (self * rhs) }
+    {
+        let (low, high) = self.widening_mul(rhs);
+        (low, !high.is_zero())
+    }
+
+    #[inline]
+    pub fn wrapping_mul(self, rhs: U256) -> U256
+        ensures { result ≡ specs.mul self rhs }
+    {
+        self.mul(rhs)
+    }
+
+    pub fn checked_mul(self, rhs: U256) -> Option<U256>
+        ensures { result ≡ cond (ltb (self * rhs) (2 ^ 256)) (Some (self * rhs)) None }
+    {
+        let (low, high) = self.widening_mul(rhs);
+        if high.is_zero() { Some(low) } else { None }
+    }
+
+    pub fn saturating_mul(self, rhs: U256) -> U256
+        ensures { result ≡ min (self * rhs) (2 ^ 256 - 1) }
+    {
+        let (low, high) = self.widening_mul(rhs);
+        if high.is_zero() { low } else { U256::MAX }
+    }
+
+    // ---- Division. The Rust crate panics where a divisor is 0, so these ask for one that isn't.
+
+    pub fn div_rem(self, rhs: U256) -> (U256, U256)
+        requires { 0 < rhs }
+        ensures { result.0 ≡ self / rhs }
+        ensures rest { result.1 ≡ self % rhs }
+    {
+        self.divide(rhs)
+    }
+
+    pub fn wrapping_div(self, rhs: U256) -> U256
+        requires { 0 < rhs }
+        ensures { result ≡ self / rhs }
+    {
+        self.div_rem(rhs).0
+    }
+
+    pub fn wrapping_rem(self, rhs: U256) -> U256
+        requires { 0 < rhs }
+        ensures { result ≡ self % rhs }
+    {
+        self.div_rem(rhs).1
+    }
+
+    pub fn checked_div(self, rhs: U256) -> Option<U256>
+        ensures { result ≡ cond (eqb rhs 0) None (Some (self / rhs)) }
+    {
+        if rhs.is_zero() { None } else { Some(self.div_rem(rhs).0) }
+    }
+
+    pub fn checked_rem(self, rhs: U256) -> Option<U256>
+        ensures { result ≡ cond (eqb rhs 0) None (Some (self % rhs)) }
+    {
+        if rhs.is_zero() { None } else { Some(self.div_rem(rhs).1) }
+    }
+
+    /// The quotient, rounded up
+    pub fn div_ceil(self, rhs: U256) -> U256
+        requires { 0 < rhs }
+        ensures { result ≡ self / rhs + cond (eqb (self % rhs) 0) 0 1 }
+    {
+        self.bounded();
+        let (quotient, rest) = self.div_rem(rhs);
+        if rest.is_zero() { quotient } else { quotient.add(U256::ONE) }
+    }
+
+    // ---- Modulo a number. As in the Rust crate, each gives 0 if the modulus is 0.
+
+    pub fn reduce_mod(self, modulus: U256) -> U256
+        ensures { result ≡ specs.rem self modulus }
+    {
+        self.rem(modulus)
+    }
+
+    /// self^exp modulo the modulus, by squaring
+    pub fn pow_mod(self, exp: U256, modulus: U256) -> U256
+        ensures { result ≡ specs.pow_mod self exp modulus }
+    {
+        if modulus.is_zero() {
+            return U256::ZERO;
+        }
+        let mut power = U256::ONE.rem(modulus);
+        let mut base = self;
+        let mut left = exp;
+        'bits: while !left.is_zero() {
+            if left.wrapping_to_u64() % 2 == 1 {
+                power = power.mul_mod(base, modulus);
+            }
+            base = base.mul_mod(base, modulus);
+            left = left.shift_right(1);
+        }
+        power
+    }
+
+    // ---- Powers
+
+    /// self^exp modulo 2^256
+    pub fn wrapping_pow(self, exp: U256) -> U256
+        ensures { result ≡ specs.exp self exp }
+    {
+        self.exp(exp)
+    }
+
+    pub fn pow(self, exp: U256) -> U256
+        ensures { result ≡ specs.exp self exp }
+    {
+        self.exp(exp)
+    }
+
+    // ---- Bits
+
+    /// Whether bit `index` is set, counting from the lowest. Past the end there are none.
+    pub fn bit(&self, index: usize) -> bool
+        ensures { result ≡ ltb index 256 && eqb (self.now / 2 ^ index % 2) 1 }
+    {
+        if index >= 256 {
+            return false;
+        }
+        self.shift_right(index as u32).low_byte() % 2 == 1
+    }
+
+    /// Byte `index`, counting from the lowest. The Rust crate panics from 32 on.
+    pub fn byte(&self, index: usize) -> u8
+        requires { index < 32 }
+        ensures { result ≡ self.now / 2 ^ (8 * index) % 256 }
+    {
+        self.shift_right(8 * index as u32).low_byte()
+    }
+
+    pub fn checked_byte(&self, index: usize) -> Option<u8>
+        ensures { result ≡ cond (ltb index 32) (Some (self.now / 2 ^ (8 * index) % 256)) None }
+    {
+        if index < 32 { Some(self.byte(index)) } else { None }
+    }
+
+    /// How many bits it takes to write the number
+    pub fn bit_len(&self) -> usize
+        ensures { result ≡ specs.bit_length self.now }
+    {
+        self.bit_length() as usize
+    }
+
+    /// How many bytes it takes to write the number
+    pub fn byte_len(&self) -> usize
+        ensures { result ≡ specs.byte_length self.now }
+    {
+        self.byte_length() as usize
+    }
+
+    /// How many zeros stand before the highest one, which is 256 for 0
+    pub fn leading_zeros(&self) -> usize
+        ensures { result ≡ specs.clz self.now }
+    {
+        (256 - self.bit_length()) as usize
+    }
+
+    // ---- Shifts. Unlike those of `u64`, they don't reduce the amount: shifting by 256 or more leaves nothing.
+
+    /// self * 2^rhs modulo 2^256
+    pub fn wrapping_shl(self, rhs: usize) -> U256
+        ensures { result ≡ specs.shl rhs self }
+    {
+        self.shl(U256::from_u64(rhs as u64))
+    }
+
+    /// self / 2^rhs
+    pub fn wrapping_shr(self, rhs: usize) -> U256
+        ensures { result ≡ specs.shr rhs self }
+    {
+        self.shr(U256::from_u64(rhs as u64))
+    }
+
+    /// The shift that keeps the sign of a number in two's complement
+    pub fn arithmetic_shr(self, rhs: usize) -> U256
+        ensures { result ≡ specs.sar rhs self }
+    {
+        self.sar(U256::from_u64(rhs as u64))
+    }
+
+    /// self * 2^rhs modulo 2^256, and whether a set bit was shifted out
+    pub fn overflowing_shl(self, rhs: usize) -> (U256, bool)
+        ensures { result.0 ≡ specs.shl rhs self }
+        ensures over { result.1 ≡ leb (2 ^ 256) (self * 2 ^ rhs) }
+    {
+        let shifted = self.wrapping_shl(rhs);
+        (shifted, !shifted.wrapping_shr(rhs).is(&self))
+    }
+
+    pub fn checked_shl(self, rhs: usize) -> Option<U256>
+        ensures { result ≡ cond (ltb (self * 2 ^ rhs) (2 ^ 256)) (Some (self * 2 ^ rhs)) None }
+    {
+        let (shifted, over) = self.overflowing_shl(rhs);
+        if over { None } else { Some(shifted) }
+    }
+
+    /// self / 2^rhs, and whether a set bit was shifted out
+    pub fn overflowing_shr(self, rhs: usize) -> (U256, bool)
+        ensures { result.0 ≡ specs.shr rhs self }
+        ensures over { result.1 ≡ not (eqb (self % 2 ^ rhs) 0) }
+    {
+        self.bounded();
+        let shifted = self.wrapping_shr(rhs);
+        (shifted, !shifted.wrapping_shl(rhs).is(&self))
+    }
+
+    pub fn checked_shr(self, rhs: usize) -> Option<U256>
+        ensures { result ≡ cond (eqb (self % 2 ^ rhs) 0) (Some (self / 2 ^ rhs)) None }
+    {
+        let (shifted, over) = self.overflowing_shr(rhs);
+        if over { None } else { Some(shifted) }
+    }
+
+    // ---- Bytes. `to_be_bytes` is in `bytes.rt`.
+
+    /// The number that 32 bytes stand for, the highest first
+    pub fn from_be_bytes(bytes: [u8; 32]) -> U256
+        ensures { result ≡ of_big_endian bytes }
+    {
+        U256::read(&bytes, 0)
+    }
+
+    /// The 32 bytes, the lowest first
+    pub fn to_le_bytes(self) -> [u8; 32]
+        ensures { result ≡ reverse (big_endian 32 self) }
+    {
+        let mut bytes = self.to_be_bytes();
+        bytes.reverse();
+        bytes
+    }
+
+    /// The number that 32 bytes stand for, the lowest first
+    pub fn from_le_bytes(bytes: [u8; 32]) -> U256
+        ensures { result ≡ of_big_endian (reverse bytes) }
+    {
+        let mut bytes = bytes;
+        bytes.reverse();
+        U256::read(&bytes, 0)
+    }
+}

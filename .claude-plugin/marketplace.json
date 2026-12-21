@@ -1,0 +1,15 @@
+{
+  "name": "ruint-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use ruint-rattle, proved 256-bit unsigned integers for Rattle: each operation is the one on whole numbers, modulo 2^256 where it wraps.",
+  "plugins": [
+    {
+      "name": "ruint-rattle",
+      "source": "./",
+      "description": "Use ruint-rattle, proved 256-bit unsigned integers for Rattle: each operation is the one on whole numbers, modulo 2^256 where it wraps."
+    }
+  ]
+}

@@ -1,0 +1,217 @@
+-- Copyright 2026 The ruint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Numbers from and to text
+
+from RattleGenerated.Prelude use ThisTarget
+mod Text ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.ruint.crate.needs as needs
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Writing use digits_within, symbol
+from Rattle.ruint.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, number_front
+from Rattle.ruint.specs.Lemmas.Reading use padded-few
+from Rattle.ruint.specs.Reading use padded
+from Rattle.ruint.specs.Text use digit_value, reading, within_256
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, length-replicate, replicate
+from native.Nat use mod-eq_of_lt, mul-le-mul_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, reverse, reverse-append, reverse-cons, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+are_zeros : (n : ℕ) → AreBytes (replicate n 0)
+unfolding replicate
+are_zeros zero i x is = absurd (none-ne-some x is)
+are_zeros (suc n) zero x is = omega only (some-injective _ _ is)
+are_zeros (suc n) (suc i) x is = are_zeros n i x is
+
+-- ---- Reading: a number never gets smaller, so what is too large stays so.
+
+times_some : (n b d : ℕ) → 1 ≤ b → n ≤ n * b + d
+times_some n b d one = omega only (mul-le-mul_left n one)
+
+reading-grows : (b earlier : ℕ) → 1 ≤ b → (text : List ℕ) (n : ℕ) → reading b earlier text ≡ some n → earlier ≤ n
+reading-grows b earlier one [] n is = omega only (some-injective _ _ is)
+reading-grows b earlier one (c ∷ rest) n is =
+    let skipped = reading-grows b earlier one rest n in
+    let taken = reading-grows b (earlier * b + digit_value c) one rest n in
+    let grown = times_some earlier b (digit_value c) one in
+    go (eqb c 95) (ltb (digit_value c) b) (reading b earlier rest) (reading b (earlier * b + digit_value c) rest)
+      skipped (λ it. omega only (taken it, grown)) is
+  where
+    go : (skip fits : Bool) (one other : Option ℕ) → (one ≡ some n → earlier ≤ n) → (other ≡ some n → earlier ≤ n)
+        → cond skip one (cond fits other none) ≡ some n → earlier ≤ n
+    go true _ _ _ left _ same = left same
+    go false true _ _ _ right same = right same
+    go false false _ _ _ _ same = absurd (none-ne-some n same)
+
+pub too_large : (b earlier : ℕ) (text : List ℕ) → 1 ≤ b → 2 ^ 256 ≤ earlier → within_256 (reading b earlier text) ≡ none
+too_large b earlier text one large = go (reading b earlier text) (reading-grows b earlier one text)
+  where
+    go : (it : Option ℕ) → ((n : ℕ) → it ≡ some n → earlier ≤ n) → within_256 it ≡ none
+    go none _ = refl
+    go (some n) above = grind only (above n refl, large)
+
+pub text-impl-U256-from_str_radix-returns-then-high-ne0 {𝓁} : needs.text-impl-U256-from_str_radix-returns-then-high-ne0-goal {𝓁}
+text-impl-U256-from_str_radix-returns-then-high-ne0 known =
+    let b = known.args.radix in
+    let n = known.loop-byte.number in
+    let digit = known.digit_value-digit.result in
+    let rest = known.borrow-next.new in
+    let next = n * b + digit in
+    let parts : known.mul_digit-low.result.0 + 2 ^ 256 * known.mul_digit-low.result.1 ≡ next =
+      grind_qf only (known.mul_digit-low.ensures.value, known.from_u64.ensures.value) in
+    let large : 2 ^ 256 ≤ next = omega only (parts, known.if-high-ne0.is) in
+    let same : reading b 0 known.args.src.now ≡ reading b next rest =
+      grind_qf only (known.loop-byte.invariant.0, known.next.ensures.value, known.in-Some.is, known.if-byte-ne95.is,
+        known.if-digit-radix.is, known.digit_value-digit.ensures.value) in
+    grind_qf only (ap within_256 same, too_large b next rest (omega only (known.requires.0)) large)
+
+-- ---- Writing: more steps than the number needs change nothing.
+
+abbrev shown : (b fuel n : ℕ) → List ℕ
+shown b fuel n = digits_within false b fuel n
+
+smaller : (b n : ℕ) → 2 ≤ b → 0 < n → n / b < n
+smaller b n two more = grind only (two, more, mul-le-mul_left n two)
+
+pub enough_steps : (b : ℕ) → 2 ≤ b → (f g n : ℕ) → n ≤ f → n ≤ g → shown b f n ≡ shown b g n
+enough_steps b two zero zero n _ _ = refl
+enough_steps b two zero (suc g) n small _ =
+    let none : n ≡ 0 = omega only small in grind only (none, two)
+enough_steps b two (suc f) zero n _ small =
+    let none : n ≡ 0 = omega only small in grind only (none, two)
+enough_steps b two (suc f) (suc g) n first second =
+    let cases : (n < b) ⊎ (b ≤ n) = omega only in
+    elim cases [
+      | inl below ↦ grind_qf only (below)
+      | inr above ↦
+        let less = smaller b n two (omega only (two, above)) in
+        ap (λ it. cond (ltb n b) [] it ++ [ symbol false (n % b) ])
+          (enough_steps b two f g (n / b) (omega only (less, first)) (omega only (less, second)))
+    ]
+
+-- One digit is taken off
+pub one_step : (b n : ℕ) → 2 ≤ b → b ≤ n → shown b n n ≡ shown b (n / b) (n / b) ++ [ symbol false (n % b) ]
+one_step b zero two large = absurd (omega only (two, large))
+one_step b (suc m) two large =
+    let less = smaller b (suc m) two (omega only) in
+    let open_up : shown b (suc m) (suc m) ≡ shown b m (suc m / b) ++ [ symbol false (suc m % b) ] =
+      grind_qf only (large) in
+    open_up ∙ ap (λ it. it ++ [ symbol false (suc m % b) ]) (enough_steps b two m (suc m / b) (suc m / b) (omega only (less)) (omega only))
+
+pub last_step : (b n : ℕ) → n < b → shown b n n ≡ [ symbol false n ]
+last_step b zero _ = grind
+last_step b (suc m) small = grind only (small)
+
+pub ascii-push : (xs : List ℕ) (s : ℕ) → s < 0x80 → ((i x : ℕ) → get_elem? xs i ≡ some x → x < 0x80)
+    → (i x : ℕ) → get_elem? (xs ++ [ s ]) i ≡ some x → x < 0x80
+ascii-push [] s small _ zero x is = subst (λ it. it < 0x80) (some-injective _ _ is) small
+ascii-push [] s small _ (suc _) x is = absurd (none-ne-some x is)
+ascii-push (y ∷ xs) s small each zero x is = each 0 x is
+ascii-push (y ∷ xs) s small each (suc i) x is = ascii-push xs s small (λ j z. each (suc j) z) i x is
+
+pub drop_one : (xs : List ℕ) (i : ℕ) (x : ℕ) → get_elem? xs i ≡ some x → drop i xs ≡ x ∷ drop (suc i) xs
+drop_one [] _ x is = absurd (none-ne-some x is)
+drop_one (y ∷ xs) zero x is = ap (λ it. it ∷ xs) (some-injective _ _ is)
+drop_one (y ∷ xs) (suc i) x is = drop_one xs i x is
+
+pub text-impl-U256-to_str_radix-digits-init {𝓁} : needs.text-impl-U256-to_str_radix-digits-init-goal {𝓁}
+text-impl-U256-to_str_radix-digits-init known =
+    let empty = known.new-symbols.ensures.value in
+    let b = known.args.radix in
+    let n = known.args.self.now in
+    ( ap (λ it. shown b n n ++ reverse it) empty ∙ append-nil (shown b n n)
+    , λ i x is. absurd (none-ne-some x (sym (ap (λ it. get_elem? it i) empty) ∙ is)) )
+
+-- One more digit in front of the text
+grown : (b n q s : ℕ) (old new : List ℕ) → shown b n n ≡ shown b q q ++ [ s ] → new ≡ old ++ [ s ]
+    → shown b q q ++ reverse new ≡ shown b n n ++ reverse old
+grown b n q s old new step pushed =
+    ap (λ it. shown b q q ++ reverse it) pushed ∙ ap (λ it. shown b q q ++ it) (reverse-append old [ s ])
+    ∙ sym (append_assoc (shown b q q) [ s ] (reverse old)) ∙ ap (λ it. it ++ reverse old) (sym step)
+
+pub text-impl-U256-to_str_radix-digits-preserved {𝓁} : needs.text-impl-U256-to_str_radix-digits-preserved-goal {𝓁}
+text-impl-U256-to_str_radix-digits-preserved known =
+    let b = known.args.radix in
+    let n = known.digits.left in
+    let q = known.divide-quotient.result.0 in
+    let r = known.divide-quotient.result.1 in
+    let two = known.requires.0 in
+    let by : known.from_u64-by.result ≡ b = known.from_u64-by.ensures.value in
+    let large : b ≤ n = grind_qf only (known.is_below.ensures.value, known.digits-test.is, by) in
+    let value : n ≡ q * b + r = known.divide-quotient.ensures.value ∙ ap (λ it. q * it + r) by in
+    let small : r < b = subst (λ it. r < it) by known.divide-quotient.ensures.small in
+    let quotient : n / b ≡ q = grind only (value, small, two) in
+    let rest : n % b ≡ r = grind only (value, small, two) in
+    let digit : known.wrapping_to_u64.result ≡ r =
+      known.wrapping_to_u64.ensures.value ∙ mod-eq_of_lt (omega only (small, known.requires.1)) in
+    let s = known.symbol.result in
+    let is_s : s ≡ symbol false r = known.symbol.ensures.value ∙ ap (symbol false) digit in
+    let step : shown b n n ≡ shown b q q ++ [ s ] =
+      one_step b n two large ∙ ap (λ it. shown b it it ++ [ symbol false (n % b) ]) quotient
+      ∙ ap (λ it. shown b q q ++ [ symbol false it ]) rest ∙ ap (λ it. shown b q q ++ [ it ]) (sym is_s) in
+    let pushed = known.push.ensures.value in
+    ( grown b n q s known.digits.symbols known.borrow-push.new step pushed ∙ known.digits.invariant.0
+    , subst (λ xs. (i x : ℕ) → get_elem? xs i ≡ some x → x < 0x80) (sym pushed)
+        (ascii-push known.digits.symbols s known.symbol.ensures.small known.digits.invariant.1) )
+
+pub text-impl-U256-to_str_radix-loop-i-init {𝓁} : needs.text-impl-U256-to_str_radix-loop-i-init-goal {𝓁}
+text-impl-U256-to_str_radix-loop-i-init known =
+    let b = known.args.radix in
+    let n = known.digits.left in
+    let s = known.symbol-2.result in
+    let old = known.digits.symbols in
+    let new = known.borrow-push-2.new in
+    let by : known.from_u64-by.result ≡ b = known.from_u64-by.ensures.value in
+    let small : n < b = grind_qf only (known.is_below.ensures.value, known.digits-test.is, by) in
+    let digit : known.wrapping_to_u64-2.result ≡ n =
+      known.wrapping_to_u64-2.ensures.value ∙ mod-eq_of_lt (omega only (small, known.requires.1)) in
+    let is_s : s ≡ symbol false n = known.symbol-2.ensures.value ∙ ap (symbol false) digit in
+    let pushed = known.push-2.ensures.value in
+    let end : known.len-i.result ≡ length new = known.len-i.ensures.value in
+    ( known.with_capacity-text.ensures.value ∙ sym (ap reverse (drop_of_length-le new (omega only (end))))
+    , omega only (end)
+    , subst (λ xs. (i x : ℕ) → get_elem? xs i ≡ some x → x < 0x80) (sym pushed)
+        (ascii-push old s known.symbol-2.ensures.small known.digits.invariant.1)
+    , ap reverse pushed ∙ reverse-append old [ s ]
+        ∙ ap (λ it. it ++ reverse old) (ap (λ it. [ it ]) is_s ∙ sym (last_step b n small)) ∙ known.digits.invariant.0 )
+
+pub text-impl-U256-to_str_radix-loop-i-preserved {𝓁} : needs.text-impl-U256-to_str_radix-loop-i-preserved-goal {𝓁}
+text-impl-U256-to_str_radix-loop-i-preserved known =
+    let xs = known.borrow-push-2.new in
+    let i = known.i.result in
+    let x = known.element-value.value in
+    let kept = known.loop-i.invariant in
+    let there : get_elem? xs i ≡ some x =
+      ap (λ it. get_elem? it i) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let next : suc i ≡ known.loop-i.i = omega only (known.i.is, known.loop-i-test.is) in
+    ( known.push-3.ensures.value ∙ ap (λ it. known.loop-i.text ++ it) (encode_ascii (kept.2 i x there))
+        ∙ ap (λ it. it ++ [ x ]) (kept.0 ∙ ap (λ it. reverse (drop it xs)) (sym next))
+        ∙ sym (reverse-cons x (drop (suc i) xs)) ∙ ap reverse (sym (drop_one xs i x there))
+    , omega only (kept.1, next)
+    , kept.2
+    , kept.3 )
+
+-- ---- Bytes
+
+pub text-impl-U256-try_from_be_slice-returns {𝓁} : needs.text-impl-U256-try_from_be_slice-returns-goal {𝓁}
+text-impl-U256-try_from_be_slice-returns known =
+    let bytes = known.args.bytes.now in
+    let more = 32 - length bytes in
+    let zeros = replicate more 0 in
+    let few : length bytes ≤ 32 = omega only (known.if-len-gt32.is, known.len.ensures.value) in
+    let whole : padded bytes 0 32 ≡ bytes ++ zeros = padded-few bytes 0 32 few in
+    let count : length zeros ≡ more = length-replicate more 0 in
+    let places : 2 ^ (8 * (32 - known.len-3.result)) ≡ 256 ^ length zeros =
+      ap (λ it. 2 ^ (8 * (32 - it))) known.len-3.ensures.value ∙ bits_of_bytes more ∙ ap (λ it. 256 ^ it) (sym count) in
+    let is : known.shift_right.result ≡ of_big_endian bytes =
+      known.shift_right.ensures.value ∙ ap (λ it. it / 2 ^ (8 * (32 - known.len-3.result))) known.read_padded.ensures.value
+      ∙ ap (λ it. of_big_endian it / 2 ^ (8 * (32 - known.len-3.result))) whole
+      ∙ ap (λ it. of_big_endian (bytes ++ zeros) / it) places ∙ number_front bytes zeros (are_zeros more) in
+    grind_qf only (is, few)

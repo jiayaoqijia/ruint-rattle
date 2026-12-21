@@ -1,0 +1,126 @@
+// Copyright 2026 The ruint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! `U256::from` a `u64` or a `bool`, and `+`, `-`, `*`, `&`, `|`, `^`, `!`, `<<` and `>>`. As in the Rust crate, the first three count modulo 2^256.
+//! `/` and `%` are missing, since an operator can't ask for a divisor that isn't 0: see `div_rem` and `checked_div`.
+
+use crate::U256;
+use core::convert::From;
+use core::ops::{Add, BitAnd, BitOr, BitXor, Mul, Not, Shl, Shr, Sub};
+
+impl Add for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ specs.add a b };
+
+    #[inline]
+    fn add(self, other: U256) -> U256 {
+        self.wrapping_add(other)
+    }
+}
+
+impl Sub for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ specs.sub a b };
+
+    #[inline]
+    fn sub(self, other: U256) -> U256 {
+        self.wrapping_sub(other)
+    }
+}
+
+impl Mul for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ specs.mul a b };
+
+    #[inline]
+    fn mul(self, other: U256) -> U256 {
+        self.wrapping_mul(other)
+    }
+}
+
+impl BitAnd for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ bit_and a b };
+
+    #[inline]
+    fn bitand(self, other: U256) -> U256 {
+        self.and(other)
+    }
+}
+
+impl BitOr for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ bit_or a b };
+
+    #[inline]
+    fn bitor(self, other: U256) -> U256 {
+        self.or(other)
+    }
+}
+
+impl BitXor for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a b result. result ≡ bit_xor a b };
+
+    #[inline]
+    fn bitxor(self, other: U256) -> U256 {
+        self.xor(other)
+    }
+}
+
+impl Not for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a result. result ≡ specs.not a };
+
+    #[inline]
+    fn not(self) -> U256 {
+        U256::not(self)
+    }
+}
+
+impl Shl<usize> for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a by result. result ≡ specs.shl by a };
+
+    #[inline]
+    fn shl(self, by: usize) -> U256 {
+        self.wrapping_shl(by)
+    }
+}
+
+impl Shr<usize> for U256 {
+    type Output = U256;
+
+    ghost gives = { λ a by result. result ≡ specs.shr by a };
+
+    #[inline]
+    fn shr(self, by: usize) -> U256 {
+        self.wrapping_shr(by)
+    }
+}
+
+impl From<u64> for U256 {
+    ghost from_gives = { λ value result. result ≡ value };
+
+    #[inline]
+    fn from(value: u64) -> U256 {
+        U256::from_u64(value)
+    }
+}
+
+impl From<bool> for U256 {
+    ghost from_gives = { λ value result. result ≡ specs.of_bool value };
+
+    #[inline]
+    fn from(value: bool) -> U256 {
+        U256::from_bool(value)
+    }
+}

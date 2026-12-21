@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ruint.crate.given use
+    division-divide_digit-given, powers-impl-U256-exp-given,
+    text-impl-U256-from_str_radix-given, text-impl-U256-to_str_radix-given, uint-impl-U256-pow_mod-given
+from Rattle.core.specs.Numbers.Writing use digits_within
+from Rattle.ruint.specs.Text use reading
+from native.List use drop, get_elem?, length
+from std.Bool use false
+from std.List use List, reverse, ◌++◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub division-divide_digit {𝓁} : division-divide_digit-given {𝓁, _}
+division-divide_digit = record {
+  down = λ now. (now.product + 2 ^ 256 * now.above ≡ now.q * now.d) × (now.product < 2 ^ 256);
+  down-measure = λ now. now.q;
+  up = λ now.
+    (now.rest * 2 ^ 64 + now.next ≡ now.q * now.d + (now.left + 2 ^ 256 * now.over)) × (now.left < 2 ^ 256);
+  up-measure = λ now. now.left + 2 ^ 256 * now.over;
+}
+
+abbrev pub powers-impl-U256-exp {𝓁} : powers-impl-U256-exp-given {𝓁, _}
+powers-impl-U256-exp = record {
+  bits = λ now. now.power * now.base ^ now.left % 2 ^ 256 ≡ now.args.self ^ now.args.by % 2 ^ 256;
+  bits-measure = λ now. now.left;
+}
+
+abbrev pub uint-impl-U256-pow_mod {𝓁} : uint-impl-U256-pow_mod-given {𝓁, _}
+uint-impl-U256-pow_mod = record {
+  bits = λ now.
+    (now.power * now.base ^ now.left % now.args.modulus ≡ now.args.self ^ now.args.exp % now.args.modulus)
+    × (now.power < now.args.modulus);
+  bits-measure = λ now. now.left;
+}
+
+abbrev pub text-impl-U256-from_str_radix {𝓁} : text-impl-U256-from_str_radix-given {𝓁, _}
+text-impl-U256-from_str_radix = record {
+  loop-byte = λ now.
+    (reading now.radix now.number now.byte-iterator ≡ reading now.radix 0 now.src.now) × (now.number < 2 ^ 256);
+}
+
+abbrev pub text-impl-U256-to_str_radix {𝓁} : text-impl-U256-to_str_radix-given {𝓁, _}
+text-impl-U256-to_str_radix = record {
+  digits = λ now.
+    (digits_within false now.radix now.left now.left ++ reverse now.symbols
+      ≡ digits_within false now.radix now.self.now now.self.now) × ((i x : ℕ) → get_elem? now.symbols i ≡ some x → x < 0x80);
+  digits-measure = λ now. now.left;
+  loop-i = λ now.
+    (now.text ≡ reverse (drop now.i now.symbols)) × (now.i ≤ length now.symbols)
+    × ((i x : ℕ) → get_elem? now.symbols i ≡ some x → x < 0x80)
+    × (reverse now.symbols ≡ digits_within false now.radix now.self.now now.self.now);
+  loop-i-measure = λ now. now.i;
+}

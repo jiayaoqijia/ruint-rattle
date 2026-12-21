@@ -1,0 +1,24 @@
+-- Copyright 2026 The ruint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Numbers read from text. The text that a number is written as is `digits_within` of Rattle's own library.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+pub from Rattle.core.specs.Numbers.Writing use symbol
+pub from Rattle.core.specs.Text.Char use digit_value
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- Going on from the number `earlier` with one digit after another. `_`, which is 95, counts for nothing.
+abbrev pub reading : (radix earlier : ℕ) → List ℕ → Option ℕ
+reading _ earlier [] = some earlier
+reading radix earlier (c ∷ rest) =
+  cond (eqb c 95) (reading radix earlier rest)
+    (cond (ltb (digit_value c) radix) (reading radix (earlier * radix + digit_value c) rest) none)
+
+-- Only numbers that fit
+abbrev pub within_256 : Option ℕ → Option ℕ
+within_256 none = none
+within_256 (some n) = cond (ltb n (2 ^ 256)) (some n) none

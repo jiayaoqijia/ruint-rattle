@@ -1,0 +1,88 @@
+-- Copyright 2026 The ruint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The functions with the names of the Rust crate `ruint`, where the default tactic needs help
+
+from RattleGenerated.Prelude use ThisTarget
+mod Uint ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.ruint.crate.needs as needs
+from Rattle.ruint.crate.proofs.Numbers use halved, halved_odd
+from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mod-one, pow-zero
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use ◌⊎◌
+
+-- Rounding a quotient up stays below 2^256, since something is only left over for a divisor of 2 or more.
+pub ceil_fits : (a d : ℕ) → a < 2 ^ 256 → 0 < d → 0 < a % d → a / d + 1 < 2 ^ 256
+ceil_fits a d small some left =
+    let cases : (d ≡ 1) ⊎ (2 ≤ d) = omega only some in
+    elim cases [
+      | inl one ↦
+        let none : a % d ≡ 0 = ap (λ it. a % it) one ∙ mod-one a in
+        omega only (none, left)
+      | inr two ↦
+        let below : a / d < 2 ^ 256 - 1 = (div-lt_iff_lt-mul {k = d} {x = a} {y = 2 ^ 256 - 1} some).1 (omega only (small, two)) in
+        omega only below
+    ]
+
+pub uint-impl-U256-div_ceil-returns {𝓁} : needs.uint-impl-U256-div_ceil-returns-goal {𝓁}
+uint-impl-U256-div_ceil-returns known =
+    let a = known.args.self in
+    let d = known.args.rhs in
+    let parts = known.div_rem-quotient.ensures in
+    elim known.if-is_zero.branch [
+      | inl way ↦ grind_qf only (way.value-is, way.if-is_zero.is, known.is_zero.ensures.value, parts.value, parts.rest)
+      | inr way ↦
+        let left : 0 < a % d = grind_qf only (way.if-is_zero.is, known.is_zero.ensures.value, parts.rest) in
+        let room = ceil_fits a d known.bounded.ensures.value known.requires left in
+        grind_qf only (way.value-is, way.add.ensures.value, room, left, parts.value)
+    ]
+
+-- A set bit was shifted out to the right if shifting back doesn't give the number again.
+pub uint-impl-U256-overflowing_shr-returns-clause-over {𝓁} : needs.uint-impl-U256-overflowing_shr-returns-clause-over-goal {𝓁}
+uint-impl-U256-overflowing_shr-returns-clause-over known =
+    let a = known.args.self in
+    let p = 2 ^ known.args.rhs in
+    let parts : a / p * p + a % p ≡ a = div-add-mod' a p in
+    let fits : a / p * p % 2 ^ 256 ≡ a / p * p = mod-eq_of_lt (omega only (parts, known.bounded.ensures.value)) in
+    grind_qf only (parts, fits, known.wrapping_shr-shifted.ensures.value, known.wrapping_shl.ensures.value, known.is.ensures.value)
+
+-- ---- A power modulo a number: the proof of `exp`, with any modulus in the place of 2^256
+
+pub uint-impl-U256-pow_mod-bits-preserved {𝓁} : needs.uint-impl-U256-pow_mod-bits-preserved-goal {𝓁}
+uint-impl-U256-pow_mod-bits-preserved known =
+    let p = known.bits.power in
+    let b = known.bits.base in
+    let left = known.bits.left in
+    let m = known.args.modulus in
+    let n = left / 2 in
+    let kept = known.bits.invariant in
+    let some : 0 < m = omega only kept.1 in
+    let rest : known.shift_right-left.result ≡ n = known.shift_right-left.ensures.value in
+    let lowest : left % 2 ≡ known.wrapping_to_u64.result % 2 = omega only (known.wrapping_to_u64.ensures.value) in
+    let base : known.mul_mod-base.result ≡ b * b % m = grind_qf only (known.mul_mod-base.ensures.value, some) in
+    elim known.if-wrapping_to_u64-eq1.branch [
+      | inl way ↦
+        let odd : suc (n + n) ≡ left = omega only (lowest, way.if-wrapping_to_u64-eq1.is) in
+        let stepped : way.mul_mod-power.result ≡ p * b % m = grind_qf only (way.mul_mod-power.ensures.value, some) in
+        ( rw (way.power-is, stepped, base, rest) (halved_odd p b n m ∙ ap (λ it. p * b ^ it % m) odd ∙ kept.0)
+        , rw (way.power-is, stepped) (mod-lt (p * b) some) )
+      | inr way ↦
+        let even : n + n ≡ left = omega only (lowest, way.if-wrapping_to_u64-eq1.is) in
+        ( rw (way.power-is, base, rest) (halved p b n m ∙ ap (λ it. p * b ^ it % m) even ∙ kept.0)
+        , rw way.power-is kept.1 )
+    ]
+
+pub uint-impl-U256-pow_mod-returns {𝓁} : needs.uint-impl-U256-pow_mod-returns-goal {𝓁}
+uint-impl-U256-pow_mod-returns known =
+    let p = known.bits.power in
+    let b = known.bits.base in
+    let m = known.args.modulus in
+    let kept = known.bits.invariant in
+    let none : known.bits.left ≡ 0 = grind_qf only (known.is_zero-2.ensures.value, known.bits-test.is) in
+    let one : p ≡ p * b ^ known.bits.left =
+      omega only (ap (λ it. b ^ it) none, pow-zero b, ap (λ it. p * it) (ap (λ it. b ^ it) none ∙ pow-zero b)) in
+    let value : p ≡ known.args.self ^ known.args.exp % m = sym (mod-eq_of_lt kept.1) ∙ ap (λ it. it % m) one ∙ kept.0 in
+    grind_qf only (value, kept.1)
